@@ -1,0 +1,4 @@
+# Issues werden von KI-Agenten angelegt (gh CLI / API) und folgen den
+# Markdown-Vorlagen in diesem Ordner. Im Web-Formular sind leere Issues
+# deaktiviert, damit auch dort immer eine Vorlage gewählt wird.
+blank_issues_enabled: false
