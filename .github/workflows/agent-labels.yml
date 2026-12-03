@@ -1,0 +1,96 @@
+# Wiederverwendbarer Workflow (workflow_call) für alle Repos von binbester.
+# Er ist ein Sicherheitsnetz: Issues und PRs, die ohne Labels angelegt wurden,
+# bekommen sie nachträglich aus ihrem Inhalt. Primärer Weg bleibt `gh issue create --label ...`.
+#
+# Aufruf: siehe callers/agent-labels.yml (Datei gehört in das jeweilige Repo unter .github/workflows/).
+# Nur hinzufügen, nie entfernen. Nur Labels, die im Repo existieren (keine neuen Labels).
+name: Agent labels (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: "Runner-Label für den Job (z. B. ubuntu-latest oder ein selbstgehostetes Label)."
+        type: string
+        required: false
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Labels aus Metadata bzw. Titel ableiten
+        uses: actions/github-script@v7
+        with:
+          script: |
+            // Untrusted Input (Titel/Body) wird nur als Daten geparst, nie in Shell oder Ausdrücke eingesetzt.
+            const TYPES = ['feature', 'bug', 'chore'];
+            const PRIORITIES = ['p0', 'p1', 'p2'];
+            const PR_TYPE_MAP = {
+              feat: 'feature', fix: 'bug',
+              chore: 'chore', ci: 'chore', docs: 'chore', test: 'chore',
+              refactor: 'chore', perf: 'chore', build: 'chore', style: 'chore', revert: 'chore',
+            };
+
+            const isIssue = !!context.payload.issue;
+            const item = context.payload.issue || context.payload.pull_request;
+            if (!item) { core.info('Weder Issue noch PR, nichts zu tun.'); return; }
+
+            const body = item.body || '';
+            const title = item.title || '';
+            const existing = new Set((item.labels || []).map((l) => l.name));
+            const wanted = new Set();
+
+            if (isIssue) {
+              const type = /^\s*[-*]?\s*Type:\s*(feature|bug|chore)\b/im.exec(body);
+              const prio = /^\s*[-*]?\s*Priority:\s*(p[012])\b/im.exec(body);
+              const design = /^\s*[-*]?\s*Design:\s*(yes|ja)\b/im.exec(body);
+              if (type) wanted.add(type[1].toLowerCase());
+              if (prio) wanted.add(prio[1].toLowerCase());
+              if (design) wanted.add('design');
+            } else {
+              const m = /^(\w+)(\([^)]*\))?!?:\s/.exec(title);
+              if (m && PR_TYPE_MAP[m[1].toLowerCase()]) wanted.add(PR_TYPE_MAP[m[1].toLowerCase()]);
+              const design = /^\s*[-*]?\s*Design:\s*(yes|ja)\b/im.exec(body);
+              if (design) wanted.add('design');
+            }
+
+            // Pro Gruppe höchstens ein Label; vorhandene Labels haben Vorrang (Mensch/Agent entscheidet).
+            const hasType = TYPES.some((t) => existing.has(t));
+            const hasPrio = PRIORITIES.some((p) => existing.has(p));
+            const toAdd = [...wanted].filter((l) => {
+              if (existing.has(l)) return false;
+              if (TYPES.includes(l) && hasType) return false;
+              if (PRIORITIES.includes(l) && hasPrio) return false;
+              return true;
+            });
+
+            // Nur Labels setzen, die im Repo existieren.
+            const repoLabels = await github.paginate(github.rest.issues.listLabelsForRepo, {
+              ...context.repo, per_page: 100,
+            });
+            const known = new Set(repoLabels.map((l) => l.name));
+            const finalAdd = toAdd.filter((l) => known.has(l));
+            const missing = toAdd.filter((l) => !known.has(l));
+            if (missing.length) core.warning(`Labels fehlen im Repo und wurden nicht gesetzt: ${missing.join(', ')}`);
+
+            if (finalAdd.length) {
+              await github.rest.issues.addLabels({
+                ...context.repo, issue_number: item.number, labels: finalAdd,
+              });
+              core.info(`Gesetzt: ${finalAdd.join(', ')}`);
+            } else {
+              core.info('Keine neuen Labels nötig.');
+            }
+
+            if (isIssue) {
+              const nowHasPrio = hasPrio || finalAdd.some((l) => PRIORITIES.includes(l));
+              if (!nowHasPrio) core.warning('Issue hat keine Priorität (p0, p1, p2). Zeile "Priority:" unter Metadata ausfüllen oder Label setzen.');
+            }
