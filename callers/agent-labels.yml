@@ -1,0 +1,28 @@
+# ZIEL IM PRODUKT-REPO: .github/workflows/agent-labels.yml
+# (Datei pro Repo. Org-/User-weite .github-Repos teilen Workflows nicht automatisch.)
+#
+# Sicherheitsnetz für Labels. Der Hauptweg bleibt `gh issue create --label ...`.
+# Hinweis: Privates Repo darf einen wiederverwendbaren Workflow aus einem ÖFFENTLICHEN Repo aufrufen.
+# Aufrufer-Repo: Settings → Actions → General muss Actions und wiederverwendbare Workflows erlauben.
+name: Agent labels
+
+on:
+  issues:
+    types: [opened, edited]
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  labels:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    # Für Stabilität auf einen Commit-SHA von binbester/.github pinnen statt @main.
+    uses: binbester/.github/.github/workflows/agent-labels.yml@main
+    with:
+      # Selbstgehostetes Runner-Label des Repos eintragen, falls GitHub-gehostete Runner nicht genutzt werden.
+      runner: ubuntu-latest
